@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -108,10 +107,11 @@ std::string reply_mailbox_name(int client_id) {
 }
 
 struct ServerState {
+    // With SimGrid's default sequential actor execution, these ordinary C++
+    // queue operations cannot interleave. A null request is a stop marker.
     std::deque<std::unique_ptr<Request>> ready;
-    sg4::MutexPtr mutex = sg4::Mutex::create();
-    sg4::ConditionVariablePtr available = sg4::ConditionVariable::create();
-    bool all_uploads_received = false;
+    // One semaphore token for each queued request (including stop markers).
+    sg4::SemaphorePtr available = sg4::Semaphore::create(0);
     boost::json::array completed_requests;
 
     explicit ServerState(std::uint64_t total_requests) {
@@ -134,11 +134,12 @@ public:
         }
 
         receive_uploads();
-        {
-            std::unique_lock<sg4::Mutex> lock(*_state->mutex);
-            _state->all_uploads_received = true;
+        // All real requests are now queued or being processed. Each worker
+        // consumes one stop marker after the remaining real requests are taken.
+        for (int i = 0; i < _settings->num_workers; ++i) {
+            _state->ready.push_back(nullptr);
+            _state->available->release();
         }
-        _state->available->notify_all();
 
         // Keep the server alive until its queue is drained and every reply is sent.
         for (const auto& worker : workers)
@@ -185,30 +186,20 @@ private:
             if (posted < total)
                 post_receive(*slot);
 
-            {
-                std::unique_lock<sg4::Mutex> lock(*_state->mutex);
-                _state->ready.push_back(std::move(request));
-            }
-            _state->available->notify_one();
+            _state->ready.push_back(std::move(request));
+            _state->available->release();
         }
     }
 
     void work(int worker_id) const {
         auto disk = sg4::this_actor::get_host()->get_disk_by_name("server_disk");
         while (true) {
-            std::unique_ptr<Request> request;
-            {
-                std::unique_lock<sg4::Mutex> lock(*_state->mutex);
-                _state->available->wait(lock, [&] {
-                    return !_state->ready.empty() || _state->all_uploads_received;
-                });
-                if (_state->ready.empty())
-                    return;
-                request = std::move(_state->ready.front());
-                _state->ready.pop_front();
-            }
+            _state->available->acquire(); // Wait until there is a queued item.
+            auto request = std::move(_state->ready.front());
+            _state->ready.pop_front();
+            if (!request) // This worker's stop marker.
+                return;
 
-            // No queue lock is held during any simulated resource activity.
             const auto processing_started_at = sg4::Engine::get_clock();
             if (request->size.compute_flops > 0.0) {
                 XBT_INFO("Performing computation...");
@@ -216,10 +207,11 @@ private:
                 XBT_INFO("Computation done!");
             }
             const auto compute_completed_at = sg4::Engine::get_clock();
-            if (request->size.write_bytes > 0)
+            if (request->size.write_bytes > 0) {
                 XBT_INFO("Performing disk write...");
                 disk->write(request->size.write_bytes);
                 XBT_INFO("Performed disk write!");
+            }
             const auto completed_at = sg4::Engine::get_clock();
 
             boost::json::object event{
@@ -237,10 +229,7 @@ private:
                 {"compute_completed_at_seconds", compute_completed_at},
                 {"completed_at_seconds", completed_at}
             };
-            {
-                std::unique_lock<sg4::Mutex> lock(*_state->mutex);
-                _state->completed_requests.at(request->id) = std::move(event);
-            }
+            _state->completed_requests.at(request->id) = std::move(event);
 
             // Ownership returns to the client. The current platform has zero latency;
             // this zero-byte acknowledgment therefore adds no simulated duration.
@@ -268,11 +257,11 @@ public:
             const auto upload_bytes = request->size.upload_bytes;
 
             // The server takes ownership once its asynchronous receive completes.
-            XBT_INFO("Sending a request with %llu bytes", upload_bytes);
+            XBT_INFO("Sending a request with %llu bytes", static_cast<unsigned long long>(upload_bytes));
             server->put(request.release(), upload_bytes);
             // Upload completion alone is insufficient: wait for computation and disk I/O.
             const auto completed = reply->get_unique<Request>();
-            XBT_INFO("Completion ack received");;
+            XBT_INFO("Completion ack received");
             xbt_assert(completed->client_id == _client_id && completed->client_request_index == i,
                        "Received a completion for the wrong request");
         }
