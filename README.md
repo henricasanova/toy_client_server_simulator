@@ -56,6 +56,9 @@ Computation, disk I/O, and uploads contend through SimGrid's resource models.
 A worker records completion immediately after the disk write, then sends a
 zero-byte acknowledgment to the requesting client's private mailbox. 
 
+The server and its workers are daemon actors. Clients return after their last
+acknowledgment; SimGrid then stops any remaining daemon actors automatically.
+
 ## Output
 
 The returned object contains:

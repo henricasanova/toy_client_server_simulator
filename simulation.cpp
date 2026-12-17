@@ -108,9 +108,9 @@ std::string reply_mailbox_name(int client_id) {
 
 struct ServerState {
     // With SimGrid's default sequential actor execution, these ordinary C++
-    // queue operations cannot interleave. A null request is a stop marker.
+    // queue operations cannot interleave.
     std::deque<std::unique_ptr<Request>> ready;
-    // One semaphore token for each queued request (including stop markers).
+    // One semaphore token for each queued request.
     sg4::SemaphorePtr available = sg4::Semaphore::create(0);
     boost::json::array completed_requests;
 
@@ -127,23 +127,12 @@ public:
 
     void operator()() const {
         auto host = sg4::this_actor::get_host();
-        std::vector<sg4::ActorPtr> workers;
         for (int i = 0; i < _settings->num_workers; ++i) {
-            workers.push_back(host->add_actor("Worker_" + std::to_string(i),
-                                             [server = *this, i] { server.work(i); }));
+            host->add_actor("Worker_" + std::to_string(i),
+                            [server = *this, i] { server.work(i); })->daemonize();
         }
 
         receive_uploads();
-        // All real requests are now queued or being processed. Each worker
-        // consumes one stop marker after the remaining real requests are taken.
-        for (int i = 0; i < _settings->num_workers; ++i) {
-            _state->ready.push_back(nullptr);
-            _state->available->release();
-        }
-
-        // Keep the server alive until its queue is drained and every reply is sent.
-        for (const auto& worker : workers)
-            worker->join();
     }
 
 private:
@@ -197,8 +186,6 @@ private:
             _state->available->acquire(); // Wait until there is a queued item.
             auto request = std::move(_state->ready.front());
             _state->ready.pop_front();
-            if (!request) // This worker's stop marker.
-                return;
 
             const auto processing_started_at = sg4::Engine::get_clock();
             if (request->size.compute_flops > 0.0) {
@@ -281,7 +268,8 @@ boost::json::object run_simulation(boost::json::object& config) {
 
     const auto state = std::make_shared<ServerState>(settings->total_requests());
     auto engine = sg4::Engine::get_instance();
-    sg4::Host::by_name("server")->add_actor("Server", Server(settings, state));
+    // Clients keep the simulation alive until their final completion acknowledgment.
+    sg4::Host::by_name("server")->add_actor("Server", Server(settings, state))->daemonize();
     for (int i = 0; i < settings->num_clients; ++i) {
         sg4::Host::by_name("client_" + std::to_string(i))->add_actor(
             "Client_" + std::to_string(i), Client(i, settings));
