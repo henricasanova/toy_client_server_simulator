@@ -17,7 +17,7 @@ void display_help(char *executable_name) {
     "num_clients": <number of clients>,
     "num_server_cores": <number of server cores>,
     "num_server_workers": <number of server workers>,
-    "num_requests": <number of requests sent by each client>,
+    "num_requests_per_client": <number of requests sent by each client>,
     "base_request": {
       "upload_bytes": <number of uploaded bytes per base request>, (e.g., 1000000)
       "compute_flops": <number of computed flops per base request>, (e.g., 1000000)
@@ -66,14 +66,19 @@ int main(int argc, char **argv) {
 
             json_arg = boost::json::parse(json_string).as_object();
         }
-    } catch (std::invalid_argument &e) {
+    } catch (const std::exception &e) {
         std::cerr << "Error: " << e.what() << std::endl;
         exit(1);
     }
 
-    new simgrid::s4u::Engine(&argc, argv);
-    auto json_output = run_simulation(json_arg);
-    std::cout << json_output << std::endl;
+    try {
+        simgrid::s4u::Engine engine(&argc, argv);
+        auto json_output = run_simulation(json_arg);
+        std::cout << json_output << std::endl;
+    } catch (const std::exception &e) {
+        std::cerr << "Simulation error: " << e.what() << std::endl;
+        return 1;
+    }
 
     return 0;
 }
