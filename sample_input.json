@@ -3,7 +3,7 @@
     "num_clients": 4,
     "num_server_cores": 1,
     "num_server_workers": 2,
-    "num_requests": 3,
+    "num_requests_per_client": 3,
     "base_request": {
       "upload_bytes": 10,
       "compute_flops": 10,

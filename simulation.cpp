@@ -30,7 +30,7 @@ public:
     explicit Client(const boost::json::object& config) : _config(config) {}
 
     void operator()() {
-        auto num_requests = _config["design"].as_object()["num_requests"].to_number<int>();
+        auto num_requests = _config["design"].as_object()["num_requests_per_client"].to_number<int>();
         for (int i=0; i < num_requests; i++) {
             // Send a request to the server
         }
