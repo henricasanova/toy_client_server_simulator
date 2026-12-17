@@ -1,0 +1,19 @@
+{
+  "design": {
+    "num_clients": 4,
+    "num_server_cores": 1,
+    "num_server_workers": 2,
+    "num_requests": 3,
+    "base_request": {
+      "upload_bytes": 10,
+      "compute_flops": 10,
+      "write_bytes": 10
+    },
+    "request_size_multipliers": [1.0, 4.0]
+  },
+  "parameters": {
+    "network_bandwidth_bytes_per_second": 1,
+    "server_cpu_speed_flops_per_second": 1,
+    "server_disk_write_bandwidth_bytes_per_second": 1
+  }
+}
